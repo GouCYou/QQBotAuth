@@ -14,6 +14,8 @@ import io.papermc.paper.registry.data.dialog.body.DialogBody;
 import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -58,22 +60,29 @@ public final class VerificationDialogService implements Listener {
                 "code", code.value(),
                 "expire", HumanDurationFormatter.remainingUntil(code.expiresAt())
         );
-        Component body = messages.raw("dialog-body", values);
+        Component body = messages.raw("dialog-body", values).decoration(TextDecoration.ITALIC, false);
         Dialog dialog = Dialog.create(builder -> builder.empty()
-                .base(DialogBase.builder(messages.raw("dialog-title", values))
+                .base(DialogBase.builder(messages.raw("dialog-title", values).decoration(TextDecoration.ITALIC, false))
                         .canCloseWithEscape(true)
                         .body(List.of(DialogBody.plainMessage(body, 360)))
                         .build())
                 .type(DialogType.multiAction(List.of(
-                        ActionButton.builder(Component.text(messages.plain("dialog-refresh")))
-                                .tooltip(Component.text("生成新的单次验证码"))
+                        ActionButton.builder(Component.text(messages.plain("dialog-join-group"))
+                                        .decoration(TextDecoration.ITALIC, false))
+                                .tooltip(Component.text(messages.plain("dialog-join-group-tooltip")))
+                                .action(DialogAction.staticAction(ClickEvent.openUrl(
+                                        plugin.getConfig().getString("qq.group-join-url", "https://qm.qq.com/q/i0kW5Mc1MY"))))
+                                .build(),
+                        ActionButton.builder(Component.text(messages.plain("dialog-refresh")).decoration(TextDecoration.ITALIC, false))
+                                .tooltip(Component.text(messages.plain("dialog-refresh-tooltip")))
                                 .action(DialogAction.customClick(REFRESH_KEY, null))
                                 .build(),
-                        ActionButton.builder(Component.text(messages.plain("dialog-check")))
-                                .tooltip(Component.text("检查 QQ 群绑定是否已经完成"))
+                        ActionButton.builder(Component.text(messages.plain("dialog-check")).decoration(TextDecoration.ITALIC, false))
+                                .tooltip(Component.text(messages.plain("dialog-check-tooltip")))
                                 .action(DialogAction.customClick(CHECK_KEY, null))
                                 .build()
-                )).columns(2).build())
+                )).columns(Math.max(1, Math.min(3,
+                        plugin.getConfig().getInt("player.dialog-columns", 2)))).build())
         );
         player.showDialog(dialog);
     }

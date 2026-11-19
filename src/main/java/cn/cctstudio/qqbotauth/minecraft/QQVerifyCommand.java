@@ -24,7 +24,7 @@ public final class QQVerifyCommand implements CommandExecutor, TabCompleter {
     private static final int BINDINGS_PER_PAGE = 8;
     private static final DateTimeFormatter BOUND_AT_FORMAT = DateTimeFormatter
             .ofPattern("yyyy-MM-dd HH:mm:ss")
-            .withZone(ZoneId.systemDefault());
+            .withZone(ZoneId.of("Asia/Shanghai"));
 
     private final QQBotAuthPlugin plugin;
     private final PlayerVerificationManager playerManager;

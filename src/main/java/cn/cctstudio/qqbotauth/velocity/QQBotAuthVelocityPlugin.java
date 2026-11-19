@@ -1,6 +1,9 @@
 package cn.cctstudio.qqbotauth.velocity;
 
 import com.google.inject.Inject;
+import com.velocitypowered.api.command.SimpleCommand;
+import com.velocitypowered.api.proxy.ConsoleCommandSource;
+import net.kyori.adventure.text.Component;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.command.CommandExecuteEvent;
 import com.velocitypowered.api.event.command.PlayerAvailableCommandsEvent;
@@ -21,7 +24,6 @@ import com.velocitypowered.api.proxy.server.RegisteredServer;
 import org.slf4j.Logger;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
-import cn.cctstudio.qqbotauth.util.UnboundChatRateLimiter;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -42,14 +44,13 @@ public final class QQBotAuthVelocityPlugin {
     private final Logger logger;
     private final Path dataDirectory;
     private final Set<UUID> verifiedOnlinePlayers = ConcurrentHashMap.newKeySet();
-    private final UnboundChatRateLimiter chatRateLimiter = new UnboundChatRateLimiter();
     private String authServer = "login";
-    private String unverifiedMessage = "请先在登录服完成 QQ 验证。";
-    private String commandBlockedMessage = "请先完成登录和 QQ 验证，再使用其他指令。";
-    private String chatBlockedMessage = "冷却还剩 {seconds} 秒，请前往官网个人中心绑定 Discord，或加入 QQ 群 {group} 绑定 QQ 后解除限制。";
-    private String serverReminderMessage = "您尚未绑定 QQ 或 Discord，每 30 秒只能发言一次且无法购买会员。请前往官网个人中心绑定 Discord，或加入 QQ 群 {group} 绑定 QQ 后解除限制。";
-    private String bindingGroup = "640906149";
-    private int chatCooldownSeconds = 30;
+    private volatile String unverifiedMessage = "请先在登录服完成 QQ 验证。";
+    private volatile String commandBlockedMessage = "请先完成登录和 QQ 验证，再使用其他指令。";
+    private volatile String chatBlockedMessage = "冷却还剩 {seconds} 秒，请加入 QQ 群 {group} 绑定 QQ，或前往官网个人中心绑定 Discord。绑定后即可免费兑换会员特权！";
+    private volatile String serverReminderMessage = "您尚未绑定 QQ 或 Discord，暂时无法购买会员。请加入 QQ 群 {group} 绑定 QQ，或前往官网个人中心绑定 Discord。绑定后即可免费兑换会员特权！";
+    private volatile String bindingGroup = "640906149";
+    private int chatCooldownSeconds = 1;
     private boolean forceVerification = true;
     private static final String DEFAULT_RESTRICTED_CHAT_COMMANDS =
             "shout,msg,tell,w,whisper,reply,r,me,say,broadcast,bc,emsg,etell,ewhisper,ereply,eme";
@@ -62,7 +63,7 @@ public final class QQBotAuthVelocityPlugin {
     private String controlBindAddress = "127.0.0.1";
     private int controlPort = 25579;
     private String controlSecret = "";
-    private String unboundKickMessage = "您的 QQ 绑定已解除，请重新进入登录服完成验证。";
+    private volatile String unboundKickMessage = "您的 QQ 绑定已解除，请重新进入登录服完成验证。";
     private VelocityControlServer controlServer;
 
     @Inject
@@ -75,9 +76,49 @@ public final class QQBotAuthVelocityPlugin {
     @Subscribe
     public void onInitialize(ProxyInitializeEvent event) {
         loadConfiguration();
+        registerReloadCommand();
         proxy.getChannelRegistrar().register(STATE_CHANNEL);
         startControlServer();
         logger.info("[QQBot] Velocity transfer gate enabled; auth server is {}", authServer);
+    }
+
+    private void registerReloadCommand() {
+        var metadata = proxy.getCommandManager().metaBuilder("qqbotauthgate").plugin(this).build();
+        proxy.getCommandManager().register(metadata, new SimpleCommand() {
+            @Override
+            public boolean hasPermission(Invocation invocation) {
+                return invocation.source() instanceof ConsoleCommandSource
+                        || invocation.source().hasPermission("qqbotauth.admin");
+            }
+
+            @Override
+            public void execute(Invocation invocation) {
+                if (invocation.arguments().length != 1 || !invocation.arguments()[0].equalsIgnoreCase("reload")) {
+                    invocation.source().sendMessage(Component.text("用法：/qqbotauthgate reload"));
+                    return;
+                }
+                try {
+                    reloadMessageConfiguration();
+                    invocation.source().sendMessage(Component.text("QQ 绑定提示配置已重载。"));
+                } catch (IOException exception) {
+                    logger.warn("[QQBot] Failed to reload message configuration", exception);
+                    invocation.source().sendMessage(Component.text("配置重载失败，请查看控制台日志。"));
+                }
+            }
+        });
+    }
+
+    private void reloadMessageConfiguration() throws IOException {
+        Properties properties = new Properties();
+        try (Reader reader = Files.newBufferedReader(dataDirectory.resolve("config.properties"), StandardCharsets.UTF_8)) {
+            properties.load(reader);
+        }
+        unverifiedMessage = properties.getProperty("unverified-message", unverifiedMessage).trim();
+        commandBlockedMessage = properties.getProperty("command-blocked-message", commandBlockedMessage).trim();
+        chatBlockedMessage = properties.getProperty("chat-blocked-message", chatBlockedMessage).trim();
+        serverReminderMessage = properties.getProperty("server-reminder-message", serverReminderMessage).trim();
+        bindingGroup = properties.getProperty("binding-group", bindingGroup).trim();
+        unboundKickMessage = properties.getProperty("unbound-kick-message", unboundKickMessage).trim();
     }
 
     @Subscribe
@@ -107,7 +148,7 @@ public final class QQBotAuthVelocityPlugin {
             }
             if (message.verified()) {
                 verifiedOnlinePlayers.add(message.playerUuid());
-                chatRateLimiter.clear(message.playerUuid());
+
             } else {
                 verifiedOnlinePlayers.remove(message.playerUuid());
             }
@@ -135,17 +176,7 @@ public final class QQBotAuthVelocityPlugin {
             return;
         }
 
-        if (!forceVerification) {
-            if (isRestrictedChatCommand(event.getCommand())) {
-                UnboundChatRateLimiter.Decision decision = chatRateLimiter.acquire(
-                        player.getUniqueId(), chatCooldownSeconds);
-                if (!decision.allowed()) {
-                    event.setResult(CommandExecuteEvent.CommandResult.denied());
-                    sendCooldown(player, decision.remainingSeconds());
-                }
-            }
-            return;
-        }
+        if (!forceVerification) return;
 
         if (!blockCommands || commandGatePolicy.allows(event.getCommand())) return;
 
@@ -187,12 +218,8 @@ public final class QQBotAuthVelocityPlugin {
 
     @Subscribe(priority = Short.MIN_VALUE)
     public void onChat(PlayerChatEvent event) {
-        if (forceVerification || verifiedOnlinePlayers.contains(event.getPlayer().getUniqueId())) return;
-        UnboundChatRateLimiter.Decision decision = chatRateLimiter.acquire(
-                event.getPlayer().getUniqueId(), chatCooldownSeconds);
-        if (decision.allowed()) return;
-        event.setResult(PlayerChatEvent.ChatResult.denied());
-        sendCooldown(event.getPlayer(), decision.remainingSeconds());
+        // Public chat rate limiting is owned by CCTSystem on Paper.
+
     }
 
     @Subscribe
@@ -207,7 +234,7 @@ public final class QQBotAuthVelocityPlugin {
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
         verifiedOnlinePlayers.remove(event.getPlayer().getUniqueId());
-        chatRateLimiter.clear(event.getPlayer().getUniqueId());
+
     }
 
     private void loadConfiguration() {
@@ -252,7 +279,7 @@ public final class QQBotAuthVelocityPlugin {
                     "server-reminder-message", serverReminderMessage).trim();
             bindingGroup = properties.getProperty("binding-group", bindingGroup).trim();
             chatCooldownSeconds = parseBoundedInteger(properties.getProperty(
-                    "chat-cooldown-seconds", "30"), 1, 3600, "chat-cooldown-seconds");
+                    "chat-cooldown-seconds", "1"), 1, 3600, "chat-cooldown-seconds");
             restrictedChatCommands = parseCommands(properties.getProperty(
                     "restricted-chat-commands", DEFAULT_RESTRICTED_CHAT_COMMANDS));
             commandBlockedMessage = properties.getProperty(
@@ -284,7 +311,7 @@ public final class QQBotAuthVelocityPlugin {
             blockCommands = true;
             hideCommandSuggestions = true;
             commandGatePolicy = CommandGatePolicy.fromCsv(CommandGatePolicy.DEFAULT_ALLOWED_COMMANDS);
-            chatCooldownSeconds = 30;
+            chatCooldownSeconds = 1;
             controlEnabled = false;
         }
     }
@@ -337,7 +364,7 @@ public final class QQBotAuthVelocityPlugin {
     }
 
     private String renderBindingMessage(String message) {
-        return message.replace("{group}", bindingGroup);
+        return cn.cctstudio.qqbotauth.util.BindingMessageFormatter.render(message, bindingGroup);
     }
 
     private static Set<String> parseCommands(String csv) {

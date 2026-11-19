@@ -317,3 +317,11 @@ plugins/QQBotAuth/bindings.db
 - SQLite 到 MySQL 迁移不会删除原数据库，切换前请额外备份 `plugins/QQBotAuth/`。
 
 当前 Velocity 门禁默认认证服务器名是 `login`，与 CCTStudio 现有 `velocity.toml` 一致。如果未来修改代理中的登录服名称，请同步修改 `plugins/qqbotauthgate/config.properties` 并重启 Velocity。
+
+### 绑定提示与弹窗文字
+
+Paper 的 `plugins/QQBotAuth/config.yml` 中，`messages.verification-instructions` 控制聊天提示，`messages.dialog-body` 控制弹窗正文；`dialog-join-group`、`dialog-refresh`、`dialog-check` 及对应的 `*-tooltip` 控制按钮文字与悬停说明。`qq.group-join-url` 控制进群链接。修改后使用 `/qqverify reload`，下次打开弹窗会读取新配置。群号、验证码和剩余时间占位符分别为 `<group>`、`<code>`、`<expire>`。检查尚未绑定时重新打开当前验证码弹窗，已过期时自动生成新码。
+
+Velocity 的 `plugins/qqbotauthgate/config.properties` 中，`server-reminder-message` 控制跨服提示，`binding-group` 控制展示群号；群号占位符同时兼容 `{group}` 和 `<group>`。使用控制台或拥有 `qqbotauth.admin` 的账号执行 `/qqbotauthgate reload`，重载提示文字和展示群号。此命令仅更新提示配置。
+
+会员菜单的提示位于各 Paper 子服 `plugins/CCTSystem/messages.yml` 的 `menus.errors.binding-required`，可使用 `/cct reload` 更新。

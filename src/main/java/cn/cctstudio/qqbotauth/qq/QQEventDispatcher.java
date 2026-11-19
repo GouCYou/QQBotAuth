@@ -60,10 +60,22 @@ public final class QQEventDispatcher {
         });
     }
 
+    private static boolean mentionsBot(String eventType, JsonObject data) {
+        if ("GROUP_AT_MESSAGE_CREATE".equals(eventType)) return true;
+        if (!data.has("mentions") || !data.get("mentions").isJsonArray()) return false;
+        for (var mention : data.getAsJsonArray("mentions")) {
+            if (mention.isJsonObject()) {
+                var self = mention.getAsJsonObject().get("is_you");
+                if (self != null && self.isJsonPrimitive() && self.getAsJsonPrimitive().isBoolean() && self.getAsBoolean()) return true;
+            }
+        }
+        return false;
+    }
+
     private Optional<? extends QQEvent> parse(String eventType, String eventId, JsonObject data) {
         try {
             return switch (eventType) {
-                case "GROUP_AT_MESSAGE_CREATE" -> Optional.of(new GroupMessageEvent(
+                case "GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE" -> Optional.of(new GroupMessageEvent(
                         eventId,
                         required(data, "id"),
                         messageIndex(data),
@@ -71,7 +83,8 @@ public final class QQEventDispatcher {
                         authorValue(data, "member_openid"),
                         authorValue(data, "member_role"),
                         QQApiClient.string(data, "content").trim(),
-                        rfc3339(data, "timestamp")
+                        rfc3339(data, "timestamp"),
+                        mentionsBot(eventType, data)
                 ));
                 case "GROUP_MEMBER_REMOVE" -> Optional.of(new GroupMemberRemoveEvent(
                         eventId,
@@ -101,6 +114,9 @@ public final class QQEventDispatcher {
     }
 
     private boolean isDuplicate(GroupMessageEvent event) {
+        // An unclassified full-message mention is ignored by command parsing.
+        // Do not let it suppress a later, explicit @bot event with the same ID.
+        if (!event.mentioned() && event.content().stripLeading().startsWith("<@")) return false;
         long now = System.currentTimeMillis();
         if (recentMessages.size() > 2048) {
             recentMessages.entrySet().removeIf(entry -> entry.getValue() < now - 600_000);

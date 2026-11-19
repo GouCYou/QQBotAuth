@@ -7,7 +7,6 @@ import cn.cctstudio.qqbotauth.verification.BindingRecord;
 import cn.cctstudio.qqbotauth.verification.BindingService;
 import cn.cctstudio.qqbotauth.verification.VerificationCode;
 import cn.cctstudio.qqbotauth.util.HumanDurationFormatter;
-import cn.cctstudio.qqbotauth.util.UnboundChatRateLimiter;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
@@ -67,7 +66,6 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
     private final Map<UUID, BukkitTask> transfers = new ConcurrentHashMap<>();
     private final Map<UUID, BukkitTask> codeTimeouts = new ConcurrentHashMap<>();
     private final Set<UUID> completedBindings = ConcurrentHashMap.newKeySet();
-    private final UnboundChatRateLimiter chatRateLimiter = new UnboundChatRateLimiter();
     private BukkitTask reminderTask;
 
     public PlayerVerificationManager(
@@ -167,6 +165,7 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
                 plugin.getLogger().warning("[QQBot] Failed to check binding: " + rootMessage(failure));
                 player.sendMessage(messages.message("service-unavailable"));
                 states.put(playerId, PlayerVerificationState.UNVERIFIED);
+                if (userInitiated) reopenBindingDialog(player);
                 return;
             }
             if (bound) {
@@ -176,6 +175,10 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
             } else {
                 plugin.getLogger().info("[QQBot] No QQ or Discord binding found for " + player.getName());
                 states.put(playerId, PlayerVerificationState.UNVERIFIED);
+                if (userInitiated) {
+                    reopenBindingDialog(player);
+                    return;
+                }
                 if (config.get().player().forceVerification()
                         && config.get().qq().enabled() && config.get().qq().hasCredentials()) {
                     issueCode(player);
@@ -459,15 +462,24 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
         if (userInitiated) player.sendMessage(messages.message("checking"));
         bindingService.findByMinecraft(player.getUniqueId()).whenComplete((binding, failure) -> runMain(() -> {
             if (!player.isOnline()) return;
-            if (failure != null) player.sendMessage(messages.message("service-unavailable"));
-            else if (binding.isPresent()) {
+            if (failure != null) {
+                player.sendMessage(messages.message("service-unavailable"));
+                if (userInitiated) reopenBindingDialog(player);
+            } else if (binding.isPresent()) {
                 cancelCodeTimeout(player.getUniqueId());
                 player.closeDialog();
                 player.sendMessage(messages.message("already-verified"));
             } else {
-                showInstructions(player, false);
+                if (userInitiated) reopenBindingDialog(player);
+                else showInstructions(player, false);
             }
         }));
+    }
+
+    private void reopenBindingDialog(Player player) {
+        VerificationCode current = bindingService.currentVerificationCode(player.getUniqueId()).orElse(null);
+        if (current == null) issueCode(player);
+        else dialogService.show(player, current);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -647,17 +659,11 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
-        if (!isAwaitingVerification(event.getPlayer().getUniqueId())) {
-            return;
+        if (config.get().player().forceVerification()
+                && isAwaitingVerification(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
         }
-        UnboundChatRateLimiter.Decision decision = chatRateLimiter.acquire(
-                event.getPlayer().getUniqueId(), config.get().player().chatCooldownSeconds());
-        if (decision.allowed()) return;
-        event.setCancelled(true);
-        event.getPlayer().sendMessage(messages.message(
-                "chat-blocked", Map.of(
-                        "group", displayGroup(),
-                        "seconds", Long.toString(decision.remainingSeconds()))));
+
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -687,7 +693,7 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
         assertMainThread();
         states.remove(playerId);
         completedBindings.remove(playerId);
-        chatRateLimiter.clear(playerId);
+
         if (config.get().player().forceVerification()) {
             bindingService.invalidateVerificationCode(playerId);
         }

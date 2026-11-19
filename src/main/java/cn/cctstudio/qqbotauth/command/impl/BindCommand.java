@@ -41,7 +41,10 @@ public final class BindCommand implements Command {
                 .thenCompose(result -> switch (result.status()) {
                     case SUCCESS -> context.replyMessage(
                             "bind-success", Map.of("minecraft", result.binding().minecraftName()));
-                    case INVALID_OR_EXPIRED_CODE -> context.replyMessage("bind-invalid-code");
+                    case INVALID_OR_EXPIRED_CODE -> !context.event().mentioned()
+                            && !context.event().content().matches("(?is).*?(?:绑定|bind).*" )
+                            ? java.util.concurrent.CompletableFuture.completedFuture(null)
+                            : context.replyMessage("bind-invalid-code");
                     case QQ_ALREADY_BOUND -> context.replyMessage("bind-qq-already-bound");
                     case MINECRAFT_ALREADY_BOUND -> context.replyMessage("bind-minecraft-already-bound");
                     case CODE_ALREADY_USED -> context.replyMessage("bind-code-used");

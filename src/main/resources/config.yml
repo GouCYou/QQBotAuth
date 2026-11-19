@@ -6,6 +6,7 @@ qq:
   api-base-url: "https://api.bot.qq.com"
   access-token-url: "https://api.bot.qq.com/app/getAppAccessToken"
   # 面向玩家展示的普通 QQ 群号，不参与官方群身份校验。
+  group-join-url: "https://qm.qq.com/q/i0kW5Mc1MY"
   group-number: "640906149"
   # 官方事件中的 group_openid 白名单。空列表为安全发现模式：连接 Gateway，记录群来源，但不执行群命令。
   # 在目标群 @机器人 后，使用 /qqverify groups 查看并复制对应值。
@@ -33,7 +34,7 @@ database:
     allow-public-key-retrieval: true
 
 player:
-  # false：未绑定玩家仍可进入子服，但聊天/喊话限速且不能购买会员；QQ 群绑定仍可正常使用。
+  # false：未绑定玩家仍可进入子服，但不能购买会员，聊天统一由 CCTSystem 限速；QQ 群绑定仍可正常使用。
   # true：保持强制验证，未绑定玩家只能停留在登录服完成绑定。
   force-verification: false
   block-movement: false
@@ -47,10 +48,12 @@ player:
     - "qqbotauth:qqbotauth"
     - "qqbotauth:qqverify"
     - "qqbotauth:qqyz"
-  # 未绑定玩家每隔多少秒可以发送一次聊天或聊天类命令。
-  chat-cooldown-seconds: 30
+  # 兼容旧配置；聊天限速已统一交给 CCTSystem，此值不再限制未绑定玩家。
+  chat-cooldown-seconds: 1
   reminder-seconds: 15
   dialog-enabled: true
+  # 每行按钮数量；2 表示第一行两个按钮，第三个按钮自动换行。
+  dialog-columns: 2
   transfer:
     enabled: true
     verified-server: "lobby"
@@ -62,23 +65,27 @@ messages:
   checking: "<yellow>正在检查 QQ 绑定状态，请稍候……</yellow>"
   service-unavailable: "<red>QQ 验证服务暂时不可用，请联系服务器管理员。</red>"
   already-verified: "<green>您的 CCTStudio 账号已完成 QQ 验证。</green>"
-  verification-instructions: "<yellow>请加入 QQ 群 <aqua><group></aqua>，然后发送：<white>@CCTStudio Bot 绑定 <code></white></yellow>"
+  verification-instructions: "<yellow>请加入 QQ 群 <aqua><group></aqua>，在群内直接发送验证码：<green><code></green></yellow>"
   code-created: "<yellow>您的验证码是 <green><code></green>，剩余有效时间 <expire>。</yellow>"
   code-expired: "<red>验证码已过期，您即将断开连接。</red>"
   verification-timeout: "<red>QQ 验证超时，请重新进入服务器后再次验证。</red>"
   verification-success: "<green>绑定成功！正在准备前往大厅。</green>"
-  transfer-countdown-title: "<green>验证完毕！</green>"
+  transfer-countdown-title: "<green>验证完毕</green>"
   transfer-countdown-subtitle: "<gray><seconds> 秒后前往大厅</gray>"
   transfer-now: "<green>验证完成，正在前往大厅……</green>"
-  unbound-transfer-countdown-title: "<yellow>登录完成</yellow>"
+  unbound-transfer-countdown-title: "<green>验证完毕</green>"
   unbound-transfer-countdown-subtitle: "<gray><seconds> 秒后前往大厅</gray>"
-  unbound-transfer-now: "<yellow>正在前往大厅。您尚未绑定 QQ 或 Discord，部分功能将受到限制。</yellow>"
+  unbound-transfer-now: "<green>验证完成，正在前往大厅……</green>"
   command-blocked: "<red>请先完成 QQ 验证</red>"
-  chat-blocked: "<red>冷却还剩 <seconds> 秒，请前往官网个人中心绑定 Discord，或加入 QQ 群 <group> 绑定 QQ 后解除限制。</red>"
-  unbound-server-reminder: "<red>您尚未绑定 QQ 或 Discord，每 30 秒只能发言一次且无法购买会员。请前往官网个人中心绑定 Discord，或加入 QQ 群 <group> 绑定 QQ 后解除限制。</red>"
+  chat-blocked: "<red>说话太快啦，稍慢一些！还需等待 <seconds> 秒。</red>"
+  unbound-server-reminder: "<red>您尚未绑定 QQ 或 Discord，暂时无法购买会员。请加入 QQ 群 <group> 绑定 QQ，或前往官网个人中心绑定 Discord。绑定后即可免费兑换会员特权！</red>"
   interaction-blocked: "<yellow>请先完成 QQ 验证。</yellow>"
   dialog-title: "<aqua>绑定 QQ</aqua>"
-  dialog-body: "<yellow>请加入 QQ 群 <aqua><group></aqua>，在群内发送：</yellow>\n\n<white>@CCTStudio Bot 绑定 <green><code></green></white>\n\n<gray>验证码剩余有效时间 <expire></gray>"
+  dialog-body: "<yellow>请加入 QQ 群 <aqua><group></aqua>，在群内直接发送验证码：</yellow>\n\n<white><green><code></green></white>\n\n<gray>验证码剩余有效时间 <expire></gray>"
+  dialog-join-group: "加入 QQ 群"
+  dialog-join-group-tooltip: "打开 QQ 群邀请链接"
+  dialog-refresh-tooltip: "生成新的单次验证码"
+  dialog-check-tooltip: "检查 QQ 群绑定是否已经完成"
   dialog-refresh: "重新生成"
   dialog-check: "检查绑定"
   reload-success: "<green>配置已重新加载。</green>"
@@ -88,16 +95,16 @@ messages:
 qq-messages:
   help: |-
     可用指令：
-    绑定 <验证码>
+    直接发送验证码，也支持：绑定 <验证码>
     查询 - 查看当前绑定
     解绑 - 解除当前 QQ 在本群的绑定
     帮助 - 查看本说明
 
-    绑定示例：首先长按我，进行绑定操作
-    @CCTStudio Bot 绑定 XXXXXX
+    绑定示例：XXXXXX
+    无需艾特机器人，也无需输入“绑定”。
   unknown-command: "没有找到这个指令。发送“帮助”查看可用指令。"
   operation-failed: "操作失败，请稍后重试。若问题持续，请联系服务器管理员。"
-  bind-usage: "用法：绑定 <游戏内显示的验证码>"
+  bind-usage: "请直接发送游戏内或官网显示的验证码，也可以发送：绑定 <验证码>"
   bind-success: "绑定成功！CCTStudio 账号：<minecraft>。现在可正常游戏。"
   bind-invalid-code: "验证码无效或已过期，请重新进入服务器获取新的验证码。"
   bind-qq-already-bound: "这个 QQ 账号已经绑定了其他 CCTStudio 账号，请先发送 “解绑”。"

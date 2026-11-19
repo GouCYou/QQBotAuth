@@ -17,7 +17,11 @@ import java.util.regex.Pattern;
 import java.util.Set;
 
 public final class CommandManager {
+    private static final Pattern BOT_NAME = Pattern.compile("(?i)^\\s*@CCTStudio\\s+Bot(?=\\s|$)\\s*");
+    private static final Pattern CODE = Pattern.compile("(?i)[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{4,12}");
     private static final Pattern LEADING_MENTION = Pattern.compile("^\\s*(?:<@!?[^>]+>|@\\S+)\\s*");
+    private static final Pattern EVERYONE_MENTION = Pattern.compile(
+            "(?iU)^\\s*(?:<@!?(?:everyone|all|0)>|@(?:全体成员|everyone|all)(?=\\s|$))");
 
     private final Map<String, Command> commands = new LinkedHashMap<>();
     private final QQApiClient apiClient;
@@ -59,14 +63,15 @@ public final class CommandManager {
         if (!allowedGroupOpenIds.contains(event.groupOpenId())) {
             return CompletableFuture.completedFuture(null);
         }
-        ParsedCommand parsed = parse(event.content());
+        if (!event.mentioned() && event.content().isBlank()) return CompletableFuture.completedFuture(null);
+        ParsedCommand parsed = parse(event.content(), event.mentioned());
         if (parsed == null) {
             return CompletableFuture.completedFuture(null);
         }
         Command command = commands.get(normalize(parsed.name()));
         CommandContext context = new CommandContext(event, parsed.arguments(), apiClient, messages);
         if (command == null) {
-            return context.replyMessage("unknown-command");
+            return event.mentioned() ? context.replyMessage("unknown-command") : CompletableFuture.completedFuture(null);
         }
         try {
             return command.execute(context).exceptionallyCompose(failure -> {
@@ -87,15 +92,33 @@ public final class CommandManager {
     }
 
     static ParsedCommand parse(String raw) {
+        return parse(raw, false);
+    }
+
+    static ParsedCommand parse(String raw, boolean mentionedBot) {
         if (raw == null) {
             return null;
         }
-        String content = LEADING_MENTION.matcher(raw).replaceFirst("").trim();
+        // An @everyone notification can also arrive as an @bot event. Never
+        // strip its mention and interpret the announcement (or blank text) as a command.
+        if (EVERYONE_MENTION.matcher(raw).find()) {
+            return null;
+        }
+        boolean typedBotName = BOT_NAME.matcher(raw).find();
+        String content = BOT_NAME.matcher(raw).replaceFirst("");
+        // Full-message reception includes @other members and @everyone. Those
+        // messages are not bot commands and must not turn into help after stripping.
+        if (LEADING_MENTION.matcher(content).find() && !mentionedBot && !typedBotName) return null;
+        if (mentionedBot) content = LEADING_MENTION.matcher(content).replaceFirst("");
+        content = content.trim();
+        if (CODE.matcher(content).matches()) {
+            return new ParsedCommand("绑定", List.of(content.toUpperCase(Locale.ROOT)));
+        }
         while (content.startsWith("/")) {
             content = content.substring(1).trim();
         }
         if (content.isBlank()) {
-            return new ParsedCommand("帮助", List.of());
+            return mentionedBot || typedBotName ? new ParsedCommand("帮助", List.of()) : null;
         }
         String[] parts = content.split("\\s+");
         List<String> arguments = new ArrayList<>();
