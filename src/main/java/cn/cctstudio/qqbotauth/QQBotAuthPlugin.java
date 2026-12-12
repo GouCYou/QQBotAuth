@@ -57,6 +57,8 @@ public final class QQBotAuthPlugin extends JavaPlugin {
     private PlayerVerificationManager playerVerificationManager;
     private ServerTransferService transferService;
     private VelocityControlClient velocityControlClient;
+    private volatile BotBridge bridge;
+    public boolean externalGateway(){return bridge!=null;}
     private QQBotClient qqBotClient;
     private final QQGroupRegistry qqGroupRegistry = new QQGroupRegistry();
 
@@ -133,6 +135,25 @@ public final class QQBotAuthPlugin extends JavaPlugin {
     }
 
     private void startQq(PluginConfig.QQ config) {
+        if(bridge!=null){bridge.close();bridge=null;}
+        String key=System.getenv("CCT_QQ_BRIDGE_KEY");
+        var keyPath=getDataFolder().toPath().resolve("bridge.key");
+        if ((key==null||key.isBlank()) && java.nio.file.Files.exists(keyPath)) {
+            try {key=java.nio.file.Files.readString(keyPath).strip();}
+            catch(java.io.IOException e){throw new IllegalStateException("Cannot read QQ bridge key",e);}
+        }
+        if(key!=null&&!key.isBlank()){
+            if(config.enabled())throw new IllegalStateException("Set qq.enabled=false before enabling the external gateway");
+            try{
+                bridge=new BotBridge(bindingService,config.allowedGroupOpenIds(),key,null);
+                var current=bridge;
+                Bukkit.getScheduler().runTaskLater(this,()->{
+                    if(current==bridge)current.attach(Bukkit.getPluginManager().getPlugin("CCTSystem"));
+                },20L);
+                getLogger().info("[QQBot] External gateway bridge listening on loopback");
+                return;
+            }catch(java.io.IOException e){throw new IllegalStateException("Unable to open bot bridge",e);}
+        }
         QQApiClient apiClient = new QQApiClient(config, executors.network(), this::warn);
         QQEventDispatcher dispatcher = new QQEventDispatcher(this::warn);
         if (config.enabled() && config.allowedGroupOpenIds().isEmpty()) {
@@ -333,6 +354,7 @@ public final class QQBotAuthPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if(bridge!=null)bridge.close();
         if (qqBotClient != null) {
             qqBotClient.close();
         }

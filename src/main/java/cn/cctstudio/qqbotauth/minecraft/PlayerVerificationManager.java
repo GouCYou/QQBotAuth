@@ -113,13 +113,18 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
         }, seconds * 20L, seconds * 20L);
     }
 
+    private boolean gatewayConfigured(){
+        return (plugin instanceof cn.cctstudio.qqbotauth.QQBotAuthPlugin auth && auth.externalGateway())
+            || (config.get().qq().enabled() && config.get().qq().hasCredentials());
+    }
+
     public void onAuthenticated(Player player) {
         runMain(() -> {
             if (!player.isOnline()) {
                 return;
             }
             if (config.get().player().forceVerification()
-                    && (!config.get().qq().enabled() || !config.get().qq().hasCredentials())) {
+                    && !gatewayConfigured()) {
                 plugin.getLogger().warning("[QQBot] Holding " + player.getName()
                         + " on the login server because QQ credentials are missing");
                 states.put(player.getUniqueId(), PlayerVerificationState.UNVERIFIED);
@@ -180,7 +185,7 @@ public final class PlayerVerificationManager implements Listener, AutoCloseable 
                     return;
                 }
                 if (config.get().player().forceVerification()
-                        && config.get().qq().enabled() && config.get().qq().hasCredentials()) {
+                        && gatewayConfigured()) {
                     issueCode(player);
                 }
                 if (!config.get().player().forceVerification()) {

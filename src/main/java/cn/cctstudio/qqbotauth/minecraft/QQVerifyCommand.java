@@ -87,7 +87,7 @@ public final class QQVerifyCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         QQBotClient client = plugin.qqBotClient();
-        String gateway = client == null ? "未初始化" : client.state().name();
+        String gateway = plugin.externalGateway() ? "独立网关" : client == null ? "未初始化" : client.state().name();
         sender.sendMessage("QQBotAuth " + plugin.getPluginMeta().getVersion());
         sender.sendMessage("Gateway：" + gateway);
         if (client != null) {
